@@ -24,6 +24,9 @@ ignore = [
   { id = "RUSTSEC-2026-0370", reason = "keyring zbus backend; no safe upgrade until zbus 6" },
   { id = "RUSTSEC-2026-0371", reason = "keyring zbus backend; no safe upgrade until zbus 6" },
   { id = "RUSTSEC-2026-0372", reason = "keyring zbus backend; no safe upgrade until zbus 6" },
+  # chrono unmaintained (all versions; no safe upgrade). Used only for local
+  # calendar/date arithmetic on trusted values, not for untrusted input.
+  { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained (all versions); local date arithmetic only, migration tracked separately" },
 ]
 
 [licenses]

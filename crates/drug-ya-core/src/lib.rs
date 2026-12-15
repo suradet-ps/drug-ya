@@ -26,7 +26,7 @@ pub use dictionary::{DrugProfile, DrugResolution, class_label, resolve_drug};
 pub use engine::analyze;
 pub use eras::{buddhist_to_christian, is_buddhist_era_year, normalize_date};
 pub use model::*;
-pub use query_kind::{ParsedSearch, SearchKind, parse_search};
+pub use query_kind::{ParsedSearch, QueueTerm, SearchKind, parse_queue_term, parse_search};
 pub use rules::{
     Category, CheckStatus, CompareOp, DrugSelector, FindingSort, PatientCondition, RenalMetric,
     ReviewSettings, Rule, RuleConfigView, RuleOverride, RulePack, RulePackSignoff, Severity,

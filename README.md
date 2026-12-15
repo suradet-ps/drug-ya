@@ -74,7 +74,11 @@ session.
 <summary>Verified on Sra Bos (2026-11-04)</summary>
 
 - 15 core tables present.
-- OPD queue is `ovst.oqueue` (int); there is no `ovst.queue`.
+- OPD queue is `ovst.oqueue` (int); there is no `ovst.queue`. Queue search
+  reads `ovst_queue_server` (QN = `opdq`, department queue = `depq`) scoped to
+  today's visit date, keeps check-in rows without an `ovst` row via
+  `LEFT JOIN ovst`, and falls back to `ovst.oqueue` for QN. Verified
+  2026-12-15.
 - `officer_authentication_type_id` is NULL on all 104 accounts; the query
   coalesces NULL to local DB, so login is not blocked.
 - Labs use `SGOT`, not an AST-named item; the classifier avoids a raw
@@ -132,8 +136,9 @@ HOSxP instance.
 
 1. Open Drug-Ya, connect to HOSxP, and sign in with an officer account.
    The session is memory-only.
-2. Search by HN, CID, name, or today's queue. Auto-detection is explicit
-   and the mode can be overridden.
+2. Search by HN, CID, name, or today's queue (QN such as `QN12` or a
+   department queue code such as `AC0001`). Auto-detection is explicit and the
+   mode can be overridden.
 3. Read the patient: one clinical summary (eGFR/CrCl, creatinine,
    potassium, INR, weight/BMI), one context bar (allergies, diagnoses,
    pregnancy, PMH), and today's visit chips.

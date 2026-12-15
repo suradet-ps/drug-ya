@@ -34,6 +34,11 @@ pub enum Error {
     #[error("unsupported HOSxP schema: {0}")]
     UnsupportedSchema(String),
 
+    /// Department queue search is unavailable because
+    /// `ovst_queue_server.depq` is missing, while QN search may still work.
+    #[error("unsupported HOSxP schema: ovst_queue_server.depq is not available")]
+    UnsupportedDepartmentQueue,
+
     /// Any other database/driver failure.
     #[error("HOSxP database error: {0}")]
     Database(#[from] sqlx::Error),

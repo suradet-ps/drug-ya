@@ -376,11 +376,12 @@ fn EmptyState(state: AppState) -> impl IntoView {
                 <span></span><span></span><span></span><span></span><span></span>
             </div>
             <h1>"ตรวจคำสั่งยาวันนี้"</h1>
-            <p>"ค้นด้วย HN, CID, ชื่อ หรือคิว แล้วตรวจแพ้ยา ปฏิกิริยา ไต และขนาดยาในหน้าจอเดียว"</p>
+            <p>"ค้นด้วย HN, CID, ชื่อ หรือคิว (QN / คิวแผนก) แล้วตรวจแพ้ยา ปฏิกิริยา ไต และขนาดยาในหน้าจอเดียว"</p>
             <div class="empty-state__examples">
                 <span><span class="mono">"0012345"</span>"HN"</span>
                 <span><span class="mono">"110170…"</span>"CID"</span>
-                <span><span class="mono">"12"</span>"คิว"</span>
+                <span><span class="mono">"QN12"</span>"คิว"</span>
+                <span><span class="mono">"AC0001"</span>"คิวแผนก"</span>
                 <span><span class="mono">"สมชาย"</span>"ชื่อ"</span>
             </div>
             <button class="link-button" type="button" on:click=move |_| {

@@ -1,10 +1,10 @@
-//! Patient search rail: HN / CID / name / today's queue.
+//! Patient search rail: HN / CID / name / today's queue (QN or department queue).
 
 use std::time::Duration;
 
 use leptos::prelude::*;
 
-use drug_ya_core::query_kind::{SearchKind, parse_search};
+use drug_ya_core::query_kind::{QueueTerm, SearchKind, parse_queue_term, parse_search};
 use drug_ya_core::thai;
 
 use crate::actions;
@@ -105,6 +105,10 @@ pub fn SearchPanel(state: AppState) -> impl IntoView {
             state.search_loading.set(false);
             return;
         }
+        // Clear old hits before the debounce so Enter cannot select a patient
+        // returned for an earlier query.
+        state.search_results.set(Vec::new());
+        state.search_loading.set(true);
         set_timeout(
             move || {
                 if state.search_epoch.get_untracked() == token {
@@ -128,7 +132,7 @@ pub fn SearchPanel(state: AppState) -> impl IntoView {
             <div class="rail-section">
                 <div class="rail-section__head">
                     <span class="rail-section__label">"ค้นหาผู้ป่วย"</span>
-                    <span class="rail-section__hint">"HN · CID · ชื่อ · คิว"</span>
+                    <span class="rail-section__hint">"HN · CID · ชื่อ · คิว/QN"</span>
                 </div>
                 <div class="search-box">
                     <Icon name="search" class="search-box__icon"/>
@@ -136,7 +140,7 @@ pub fn SearchPanel(state: AppState) -> impl IntoView {
                         type="text"
                         spellcheck="false"
                         autocomplete="off"
-                        placeholder="HN, CID, ชื่อ หรือ Q12"
+                        placeholder="HN, CID, ชื่อ, QN12 หรือ AC0001"
                         aria-label="ค้นหาผู้ป่วย"
                         aria-controls="patient-results"
                         enterkeyhint="search"
@@ -184,7 +188,7 @@ pub fn SearchPanel(state: AppState) -> impl IntoView {
                         <option value="hn">"HN"</option>
                         <option value="cid">"CID"</option>
                         <option value="name">"ชื่อ"</option>
-                        <option value="queue">"คิว"</option>
+                        <option value="queue">"คิว / QN"</option>
                     </select>
                     <div class="search-mode__hint">
                         {move || search_hint(state.search_query.get(), state.search_kind.get())}
@@ -335,7 +339,10 @@ fn search_hint(query: String, kind: SearchKind) -> String {
         SearchKind::Hn => format!("จะค้นด้วย HN: {}", parsed.term),
         SearchKind::Cid => "จะค้นด้วยเลขบัตรประชาชน 13 หลัก".into(),
         SearchKind::Name => format!("จะค้นด้วยชื่อ: {}", parsed.term),
-        SearchKind::Queue => format!("จะค้นด้วยคิววันนี้: {}", parsed.term),
+        SearchKind::Queue => match parse_queue_term(&parsed.term) {
+            QueueTerm::Qn(qn) => format!("จะค้นด้วยคิว QN วันนี้: {qn}"),
+            QueueTerm::Department(depq) => format!("จะค้นด้วยคิวแผนกวันนี้: {depq}"),
+        },
         SearchKind::Auto => "ระบบจะตรวจจับประเภทให้อัตโนมัติ".into(),
     }
 }

@@ -25,7 +25,7 @@ WHERE TABLE_SCHEMA = DATABASE()
   AND TABLE_NAME IN (
     'patient', 'ovst', 'kskdepartment', 'doctor', 'opitemrece', 'drugitems',
     'drugusage', 'sp_use', 'opd_allergy', 'ovstdiag', 'lab_head', 'lab_order',
-    'lab_items', 'opdscreen', 'officer'
+    'lab_items', 'opdscreen', 'officer', 'ovst_queue_server'
   )
 ORDER BY TABLE_NAME;
 
@@ -55,6 +55,49 @@ SHOW COLUMNS FROM ovst LIKE 'oqueue';
 SHOW COLUMNS FROM ovst LIKE 'queue';
 SHOW COLUMNS FROM ovst LIKE 'rx_queue';
 SHOW COLUMNS FROM ovst LIKE 'main_dep_queue';
+
+-- Queue server (optional): some supported builds have ovst.oqueue/ovst.queue
+-- but no ovst_queue_server. The information_schema query below returns no
+-- rows when the table is absent, and the prepared statements run the
+-- queue-server checks only when it exists, so the rest of the script
+-- continues without --force.
+SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY, COLUMN_DEFAULT, EXTRA
+FROM information_schema.COLUMNS
+WHERE TABLE_SCHEMA = DATABASE()
+  AND TABLE_NAME = 'ovst_queue_server'
+ORDER BY ORDINAL_POSITION;
+
+SET @has_queue_server = (
+  SELECT COUNT(*)
+  FROM information_schema.TABLES
+  WHERE TABLE_SCHEMA = DATABASE()
+    AND TABLE_NAME = 'ovst_queue_server'
+);
+SET @queue_skip_sql = 'SELECT ''ovst_queue_server not present: skipping queue-server checks'' AS queue_server_status';
+
+-- Queue server coverage today (aggregate counts only, no patient identifiers)
+SET @queue_sql = IF(@has_queue_server > 0,
+  'SELECT COUNT(*) AS queue_rows, SUM(vn IS NULL OR LENGTH(TRIM(vn)) = 0) AS missing_vn, SUM(hn IS NULL OR LENGTH(TRIM(hn)) = 0) AS missing_hn, SUM(opdq IS NULL) AS missing_opdq, SUM(depq IS NULL OR LENGTH(TRIM(depq)) = 0) AS missing_depq FROM ovst_queue_server WHERE date_visit = CURDATE()',
+  @queue_skip_sql);
+PREPARE queue_stmt FROM @queue_sql;
+EXECUTE queue_stmt;
+DEALLOCATE PREPARE queue_stmt;
+
+-- QN consistency between ovst_queue_server.opdq and ovst.oqueue
+SET @queue_sql = IF(@has_queue_server > 0,
+  'SELECT COUNT(*) AS linked_rows, SUM(TRIM(CAST(qs.opdq AS CHAR)) = TRIM(CAST(o.oqueue AS CHAR))) AS opdq_matches_oqueue FROM ovst_queue_server qs JOIN ovst o ON o.vn = qs.vn WHERE qs.date_visit = CURDATE()',
+  @queue_skip_sql);
+PREPARE queue_stmt FROM @queue_sql;
+EXECUTE queue_stmt;
+DEALLOCATE PREPARE queue_stmt;
+
+-- Department queue code shapes (no HN/VN)
+SET @queue_sql = IF(@has_queue_server > 0,
+  'SELECT DISTINCT depq FROM ovst_queue_server WHERE date_visit = CURDATE() ORDER BY depq LIMIT 20',
+  @queue_skip_sql);
+PREPARE queue_stmt FROM @queue_sql;
+EXECUTE queue_stmt;
+DEALLOCATE PREPARE queue_stmt;
 
 -- ===========================================================================
 -- 3. Queue format today

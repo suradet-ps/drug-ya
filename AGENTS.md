@@ -202,9 +202,13 @@ the test `every_referenced_class_has_a_thai_label` enforces this.
 All schema assumptions are in `docs/database.md` and must be verified against
 the real instance. The connector falls back gracefully on schema drift:
 
+- `ovst_queue_server` missing → QN queue search falls back to `ovst.oqueue`
+  (then legacy `ovst.queue`); department queue search (`depq`) returns a Thai
+  message. Sra Bos uses `ovst_queue_server.opdq` = `ovst.oqueue` (int, not
+  `queue`) and can hold queue rows before an `ovst` row exists.
 - `ovst.oqueue` missing → try legacy `ovst.queue`, then visits load without
-  queue; queue search returns a Thai message. Sra Bos uses `oqueue` (int), not
-  `queue`.
+  queue; QN queue search returns a Thai message when neither queue source is
+  available.
 - `drugusage`/`sp_use`/`doctor` missing → orders load without sig/doctor.
 - `drugitems.strength`/`units` missing → orders load in minimal shape; dose
   review reports "cannot estimate".
@@ -224,6 +228,7 @@ the real instance. The connector falls back gracefully on schema drift:
 | Login | `officer` | id, login name, password MD5, active, auth type, doctor code, name fields |
 | Patient | `patient` | hn, cid, pname, fname, lname, birthday, sex |
 | Visits | `ovst` | vn, hn, vstdate, vsttime, **oqueue** (int), main_dep, doctor |
+| Queue (QN / dept) | `ovst_queue_server` | date_visit, opdq (QN, = ovst.oqueue), depq (e.g. AC0001), vn, hn |
 | Department | `kskdepartment` | depcode, department |
 | Prescriber | `doctor` | code, name, licenseno |
 | Orders | `opitemrece` | vn, hn, an, icode, qty, item_no, drugusage, sp_use, doctor, rxdate, rxtime, vstdate, sub_type, item_type |
