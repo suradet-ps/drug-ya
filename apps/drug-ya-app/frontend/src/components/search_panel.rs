@@ -105,6 +105,10 @@ pub fn SearchPanel(state: AppState) -> impl IntoView {
             state.search_loading.set(false);
             return;
         }
+        // Clear old hits before the debounce so Enter cannot select a patient
+        // returned for an earlier query.
+        state.search_results.set(Vec::new());
+        state.search_loading.set(true);
         set_timeout(
             move || {
                 if state.search_epoch.get_untracked() == token {

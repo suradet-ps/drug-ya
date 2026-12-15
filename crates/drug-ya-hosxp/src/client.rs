@@ -192,9 +192,7 @@ impl HosxpClient {
                         {
                             Ok(rows) => rows,
                             Err(Error::Database(source)) if is_schema_variation(&source) => {
-                                return Err(Error::UnsupportedSchema(
-                                    "ovst_queue_server.depq is not available".into(),
-                                ));
+                                return Err(Error::UnsupportedDepartmentQueue);
                             }
                             Err(error) => return Err(error),
                         }
@@ -218,16 +216,11 @@ impl HosxpClient {
         limit: i64,
     ) -> Result<Vec<PatientRow>> {
         let params = || {
-            let [raw_v, qn_v, q_v, qh_v, qn_prefix_v] = qn_lookup_variants(raw, qn);
-            [
-                Param::Date(today),
-                Param::Str(raw_v),
-                Param::Str(qn_v),
-                Param::Str(q_v),
-                Param::Str(qh_v),
-                Param::Str(qn_prefix_v),
-                Param::Int(limit),
-            ]
+            let mut params = Vec::with_capacity(14);
+            params.push(Param::Date(today));
+            params.extend(qn_lookup_variants(raw, qn).into_iter().map(Param::Str));
+            params.push(Param::Int(limit));
+            params
         };
         match self
             .fetch_rows::<PatientRow>(queries::TODAY_VISITS_BY_QUEUE, &params())
@@ -1116,15 +1109,29 @@ fn none_if_empty(value: String) -> Option<String> {
     }
 }
 
-/// Queue values to try against `ovst.oqueue` / legacy `ovst.queue`: the raw
-/// input, the canonical QN, and the `Q`, `QH`, `QN` prefixed storage styles.
-fn qn_lookup_variants(raw: &str, canonical: &str) -> [String; 5] {
+/// Queue values to try against `ovst.oqueue` / legacy `ovst.queue`: the raw and
+/// canonical QN values, each with no prefix and with `Q`, `QH`, `QN` prefixes,
+/// plus the zero-padded canonical value (3 digits) so an unpadded search still
+/// matches legacy formats such as `Q012` or `QH012`.
+fn qn_lookup_variants(raw: &str, canonical: &str) -> [String; 12] {
+    let padded = if canonical.len() < 3 {
+        format!("{canonical:0>3}")
+    } else {
+        canonical.to_string()
+    };
     [
         raw.to_string(),
         canonical.to_string(),
+        format!("Q{raw}"),
+        format!("QH{raw}"),
+        format!("QN{raw}"),
         format!("Q{canonical}"),
         format!("QH{canonical}"),
         format!("QN{canonical}"),
+        padded.clone(),
+        format!("Q{padded}"),
+        format!("QH{padded}"),
+        format!("QN{padded}"),
     ]
 }
 
@@ -1211,14 +1218,23 @@ mod tests {
     }
 
     #[test]
-    fn qn_fallback_covers_prefixed_storage_styles() {
-        assert_eq!(
-            qn_lookup_variants("012", "12"),
-            ["012", "12", "Q12", "QH12", "QN12"]
-        );
-        assert_eq!(
-            qn_lookup_variants("12", "12"),
-            ["12", "12", "Q12", "QH12", "QN12"]
-        );
+    fn qn_fallback_covers_prefixed_and_padded_storage_styles() {
+        let padded_input = qn_lookup_variants("012", "12");
+        assert_eq!(padded_input.len(), 12);
+        for value in ["012", "12", "Q012", "QH012", "QN012", "Q12", "QH12", "QN12"] {
+            assert!(
+                padded_input.iter().any(|variant| variant == value),
+                "padded input should cover {value}"
+            );
+        }
+
+        let unpadded_input = qn_lookup_variants("12", "12");
+        assert_eq!(unpadded_input.len(), 12);
+        for value in ["12", "012", "Q012", "QH012", "QN012", "Q12", "QH12", "QN12"] {
+            assert!(
+                unpadded_input.iter().any(|variant| variant == value),
+                "unpadded input should cover {value}"
+            );
+        }
     }
 }

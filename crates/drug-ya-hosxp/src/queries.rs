@@ -190,9 +190,9 @@ WHERE qs.date_visit = ?
 ORDER BY p.fname, p.lname
 LIMIT ?";
 
-/// Today's queue search fallback using Sra Bos's `ovst.oqueue`. The five queue
-/// values cover the raw input, the canonical QN, and `Q`, `QH`, `QN` storage
-/// styles.
+/// Today's queue search fallback using Sra Bos's `ovst.oqueue`. The twelve
+/// queue values cover raw, canonical, zero-padded, and `Q`, `QH`, `QN`
+/// storage styles.
 pub const TODAY_VISITS_BY_QUEUE: &str = "\
 SELECT DISTINCT p.hn, COALESCE(p.cid, '') AS cid,
        TRIM(CONCAT(COALESCE(p.pname, ''), COALESCE(p.fname, ''), ' ', COALESCE(p.lname, ''))) AS full_name_th,
@@ -200,7 +200,7 @@ SELECT DISTINCT p.hn, COALESCE(p.cid, '') AS cid,
 FROM ovst v
 JOIN patient p ON p.hn = v.hn
 WHERE v.vstdate = ?
-  AND TRIM(CAST(v.oqueue AS CHAR)) IN (?, ?, ?, ?, ?)
+  AND TRIM(CAST(v.oqueue AS CHAR)) IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ORDER BY p.fname, p.lname
 LIMIT ?";
 
@@ -212,7 +212,7 @@ SELECT DISTINCT p.hn, COALESCE(p.cid, '') AS cid,
 FROM ovst v
 JOIN patient p ON p.hn = v.hn
 WHERE v.vstdate = ?
-  AND TRIM(CAST(v.queue AS CHAR)) IN (?, ?, ?, ?, ?)
+  AND TRIM(CAST(v.queue AS CHAR)) IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ORDER BY p.fname, p.lname
 LIMIT ?";
 
@@ -553,8 +553,8 @@ mod tests {
 
     #[test]
     fn fallback_queue_search_covers_qn_storage_styles() {
-        assert_eq!(TODAY_VISITS_BY_QUEUE.matches('?').count(), 7);
-        assert_eq!(TODAY_VISITS_BY_QUEUE_LEGACY.matches('?').count(), 7);
+        assert_eq!(TODAY_VISITS_BY_QUEUE.matches('?').count(), 14);
+        assert_eq!(TODAY_VISITS_BY_QUEUE_LEGACY.matches('?').count(), 14);
         assert!(TODAY_VISITS_BY_QUEUE.contains("v.oqueue"));
         assert!(TODAY_VISITS_BY_QUEUE_LEGACY.contains("v.queue"));
         assert!(TODAY_VISITS_BY_HN.contains("v.oqueue"));

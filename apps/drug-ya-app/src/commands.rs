@@ -131,7 +131,11 @@ fn map_repo_error(error: drug_ya_hosxp::Error, action: &'static str) -> CommandE
         }
         drug_ya_hosxp::Error::UnsupportedSchema(_) => CommandError::new(
             CommandErrorKind::Query,
-            "ฐานข้อมูล HOSxP นี้ไม่พบตาราง/คอลัมน์คิวที่รองรับ (ovst_queue_server, ovst.oqueue/ovst.queue) - กรุณาค้นด้วย HN, CID หรือชื่อ",
+            "ฐานข้อมูล HOSxP นี้ยังไม่รองรับการค้นด้วยคิว QN (ไม่พบ ovst_queue_server.opdq หรือ ovst.oqueue/ovst.queue) - กรุณาค้นด้วย HN, CID หรือชื่อ",
+        ),
+        drug_ya_hosxp::Error::UnsupportedDepartmentQueue => CommandError::new(
+            CommandErrorKind::Query,
+            "ฐานข้อมูล HOSxP นี้ไม่รองรับการค้นด้วยคิวแผนก (ไม่พบ ovst_queue_server.depq) - ยังค้นด้วยคิว QN (opdq) ได้",
         ),
         drug_ya_hosxp::Error::NotFound(message) => {
             CommandError::new(CommandErrorKind::Query, message)
