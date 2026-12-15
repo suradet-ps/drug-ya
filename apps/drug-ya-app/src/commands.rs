@@ -131,7 +131,7 @@ fn map_repo_error(error: drug_ya_hosxp::Error, action: &'static str) -> CommandE
         }
         drug_ya_hosxp::Error::UnsupportedSchema(_) => CommandError::new(
             CommandErrorKind::Query,
-            "ฐานข้อมูล HOSxP นี้ยังไม่รองรับคอลัมน์คิว (ovst.oqueue/ovst.queue) - กรุณาค้นด้วย HN, CID หรือชื่อ",
+            "ฐานข้อมูล HOSxP นี้ไม่พบตาราง/คอลัมน์คิวที่รองรับ (ovst_queue_server, ovst.oqueue/ovst.queue) - กรุณาค้นด้วย HN, CID หรือชื่อ",
         ),
         drug_ya_hosxp::Error::NotFound(message) => {
             CommandError::new(CommandErrorKind::Query, message)
@@ -731,7 +731,7 @@ pub async fn sign_off_rule_pack(
     Ok(pack.info(&settings.review))
 }
 
-/// Search patients by HN, CID, name, or today's queue.
+/// Search patients by HN, CID, name, today's QN, or department queue code.
 #[tauri::command]
 pub async fn search_patients(
     state: State<'_, AppState>,

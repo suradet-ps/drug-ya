@@ -15,7 +15,7 @@ use drug_ya_core::model::{
     Patient, PregnancyStatus, ReviewDataset, Sex, TodayVisit,
 };
 use drug_ya_core::normalize_date;
-use drug_ya_core::query_kind::{ParsedSearch, SearchKind};
+use drug_ya_core::query_kind::{ParsedSearch, QueueTerm, SearchKind, parse_queue_term};
 use drug_ya_core::renal::{ckd_epi_2021, cockcroft_gault};
 use drug_ya_core::sig::compose_sig;
 use drug_ya_core::thai;
@@ -161,38 +161,44 @@ impl HosxpClient {
             }
             SearchKind::Queue => {
                 let raw = parsed.term.trim().to_string();
-                let params = || {
-                    [
-                        Param::Date(today),
-                        Param::Str(raw.clone()),
-                        Param::Str(format!("Q{raw}")),
-                        Param::Str(format!("QH{raw}")),
-                        Param::Int(limit),
-                    ]
-                };
-                match self
-                    .fetch_rows::<PatientRow>(queries::TODAY_VISITS_BY_QUEUE, &params())
-                    .await
-                {
-                    Ok(rows) => rows,
-                    Err(Error::Database(source)) if is_schema_variation(&source) => {
+                match parse_queue_term(&raw) {
+                    QueueTerm::Qn(qn) => {
                         match self
                             .fetch_rows::<PatientRow>(
-                                queries::TODAY_VISITS_BY_QUEUE_LEGACY,
-                                &params(),
+                                queries::TODAY_VISITS_BY_QUEUE_SERVER_QN,
+                                &[
+                                    Param::Date(today),
+                                    Param::Str(qn.clone()),
+                                    Param::Int(limit),
+                                ],
+                            )
+                            .await
+                        {
+                            Ok(rows) if !rows.is_empty() => rows,
+                            Ok(_) => self.search_queue_fallback(&raw, &qn, today, limit).await?,
+                            Err(Error::Database(source)) if is_schema_variation(&source) => {
+                                self.search_queue_fallback(&raw, &qn, today, limit).await?
+                            }
+                            Err(error) => return Err(error),
+                        }
+                    }
+                    QueueTerm::Department(depq) => {
+                        match self
+                            .fetch_rows::<PatientRow>(
+                                queries::TODAY_VISITS_BY_QUEUE_SERVER_DEPQ,
+                                &[Param::Date(today), Param::Str(depq), Param::Int(limit)],
                             )
                             .await
                         {
                             Ok(rows) => rows,
                             Err(Error::Database(source)) if is_schema_variation(&source) => {
                                 return Err(Error::UnsupportedSchema(
-                                    "neither ovst.oqueue nor ovst.queue is available".into(),
+                                    "ovst_queue_server.depq is not available".into(),
                                 ));
                             }
                             Err(error) => return Err(error),
                         }
                     }
-                    Err(error) => return Err(error),
                 }
             }
         };
@@ -200,6 +206,48 @@ impl HosxpClient {
             .into_iter()
             .map(|row| row.into_patient(today))
             .collect())
+    }
+
+    /// Fallback QN lookup for sites or visits where `ovst_queue_server` has no
+    /// row: try `ovst.oqueue`, then the legacy `ovst.queue` column.
+    async fn search_queue_fallback(
+        &self,
+        raw: &str,
+        qn: &str,
+        today: NaiveDate,
+        limit: i64,
+    ) -> Result<Vec<PatientRow>> {
+        let params = || {
+            let [raw_v, qn_v, q_v, qh_v, qn_prefix_v] = qn_lookup_variants(raw, qn);
+            [
+                Param::Date(today),
+                Param::Str(raw_v),
+                Param::Str(qn_v),
+                Param::Str(q_v),
+                Param::Str(qh_v),
+                Param::Str(qn_prefix_v),
+                Param::Int(limit),
+            ]
+        };
+        match self
+            .fetch_rows::<PatientRow>(queries::TODAY_VISITS_BY_QUEUE, &params())
+            .await
+        {
+            Ok(rows) => Ok(rows),
+            Err(Error::Database(source)) if is_schema_variation(&source) => match self
+                .fetch_rows::<PatientRow>(queries::TODAY_VISITS_BY_QUEUE_LEGACY, &params())
+                .await
+            {
+                Ok(rows) => Ok(rows),
+                Err(Error::Database(source)) if is_schema_variation(&source) => {
+                    Err(Error::UnsupportedSchema(
+                        "neither ovst.oqueue nor ovst.queue is available".into(),
+                    ))
+                }
+                Err(error) => Err(error),
+            },
+            Err(error) => Err(error),
+        }
     }
 
     /// Load one patient's review dataset: today's visits/orders, allergies,
@@ -1068,6 +1116,18 @@ fn none_if_empty(value: String) -> Option<String> {
     }
 }
 
+/// Queue values to try against `ovst.oqueue` / legacy `ovst.queue`: the raw
+/// input, the canonical QN, and the `Q`, `QH`, `QN` prefixed storage styles.
+fn qn_lookup_variants(raw: &str, canonical: &str) -> [String; 5] {
+    [
+        raw.to_string(),
+        canonical.to_string(),
+        format!("Q{canonical}"),
+        format!("QH{canonical}"),
+        format!("QN{canonical}"),
+    ]
+}
+
 fn is_schema_variation(error: &sqlx::Error) -> bool {
     match error {
         sqlx::Error::Database(db) => db
@@ -1148,5 +1208,17 @@ mod tests {
     #[test]
     fn unknown_icd_has_no_local_label() {
         assert_eq!(condition_label("Z00.0"), None);
+    }
+
+    #[test]
+    fn qn_fallback_covers_prefixed_storage_styles() {
+        assert_eq!(
+            qn_lookup_variants("012", "12"),
+            ["012", "12", "Q12", "QH12", "QN12"]
+        );
+        assert_eq!(
+            qn_lookup_variants("12", "12"),
+            ["12", "12", "Q12", "QH12", "QN12"]
+        );
     }
 }

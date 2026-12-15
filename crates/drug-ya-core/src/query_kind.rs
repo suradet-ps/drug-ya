@@ -3,7 +3,8 @@
 //! The pharmacy search box accepts:
 //! - HN: 5-10 digits, or an explicit `HN` prefix
 //! - CID: exactly 13 digits
-//! - queue: `Q` / `QH` / `คิว` prefix, or the explicit queue mode
+//! - queue: `Q` / `QH` / `QN` / `คิว` prefix, 1-4 digits (QN), a department
+//!   queue code such as `AC0001`, or the explicit queue mode
 //! - name: anything else
 
 use serde::{Deserialize, Serialize};
@@ -21,8 +22,36 @@ pub enum SearchKind {
     Cid,
     /// Patient name.
     Name,
-    /// Today's queue number.
+    /// Today's queue: the day's QN or a department queue code.
     Queue,
+}
+
+/// A queue search term resolved to the HOSxP lookup it addresses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QueueTerm {
+    /// Numeric day queue (QN) from `ovst_queue_server.opdq` / `ovst.oqueue`.
+    Qn(String),
+    /// Department queue code with a letter prefix, e.g. `AC0001`.
+    Department(String),
+}
+
+/// Resolve a queue search term to its lookup form.
+///
+/// Numeric terms are canonicalised as the day's QN (leading zeros removed so
+/// `05` and `5` address the same `opdq`). Other terms are treated as
+/// department queue codes (`ovst_queue_server.depq`) and upper-cased.
+pub fn parse_queue_term(input: &str) -> QueueTerm {
+    let trimmed = input.trim();
+    if !trimmed.is_empty() && trimmed.chars().all(|c| c.is_ascii_digit()) {
+        let canonical = trimmed.trim_start_matches('0');
+        QueueTerm::Qn(if canonical.is_empty() {
+            "0".to_string()
+        } else {
+            canonical.to_string()
+        })
+    } else {
+        QueueTerm::Department(trimmed.to_ascii_uppercase())
+    }
 }
 
 /// A parsed search term and its resolved kind.
@@ -79,6 +108,12 @@ pub fn parse_search(input: &str, requested: SearchKind) -> ParsedSearch {
             term: trimmed.to_string(),
         };
     }
+    if looks_like_department_queue(trimmed) {
+        return ParsedSearch {
+            kind: SearchKind::Queue,
+            term: trimmed.to_string(),
+        };
+    }
     ParsedSearch {
         kind: SearchKind::Name,
         term: trimmed.to_string(),
@@ -86,15 +121,39 @@ pub fn parse_search(input: &str, requested: SearchKind) -> ParsedSearch {
 }
 
 fn strip_queue_prefix(lower: &str) -> Option<String> {
-    for prefix in ["qh", "q", "คิว"] {
+    for prefix in ["qn", "qh", "q", "คิว"] {
         if let Some(rest) = lower.strip_prefix(prefix) {
             let rest = rest.trim_start_matches([' ', ':', '-', '/', '.']);
-            if !rest.is_empty() && rest.chars().any(|c| c.is_ascii_alphanumeric()) {
+            if rest.is_empty() {
+                return None;
+            }
+            if looks_like_queue_term(rest) {
                 return Some(rest.to_string());
             }
+            // Allow a stacked prefix such as `คิว QN12`, but reject names
+            // that merely begin with one of the prefix letters.
+            return strip_queue_prefix(rest);
         }
     }
     None
+}
+
+fn looks_like_queue_term(term: &str) -> bool {
+    (!term.is_empty() && term.chars().all(|c| c.is_ascii_digit()))
+        || looks_like_department_queue(term)
+}
+
+/// Department queue codes (`ovst_queue_server.depq`) are a short letter prefix
+/// plus a zero-padded number, e.g. `AC0001`, `ER0012`, `A0005`, `D0010`.
+fn looks_like_department_queue(input: &str) -> bool {
+    let prefix_len = input
+        .chars()
+        .take_while(|c| c.is_ascii_alphabetic())
+        .count();
+    let (prefix, suffix) = input.split_at(prefix_len);
+    (1..=3).contains(&prefix.len())
+        && (3..=4).contains(&suffix.len())
+        && suffix.chars().all(|c| c.is_ascii_digit())
 }
 
 fn strip_prefix(input: &str, kind: SearchKind) -> String {
@@ -146,11 +205,52 @@ mod tests {
 
     #[test]
     fn queue_prefixes_are_recognized() {
-        for input in ["Q12", "q 12", "QH12", "คิว 12"] {
+        for input in [
+            "Q12",
+            "q 12",
+            "QH12",
+            "QN12",
+            "qn 12",
+            "QN:12",
+            "คิว 12",
+            "คิว QN12",
+        ] {
             let p = parse_search(input, SearchKind::Auto);
             assert_eq!(p.kind, SearchKind::Queue, "{input}");
             assert_eq!(p.term, "12", "{input}");
         }
+    }
+
+    #[test]
+    fn department_queue_codes_are_queues_in_auto_mode() {
+        for input in ["AC0001", "ER0012", "A0005", "D0010"] {
+            let p = parse_search(input, SearchKind::Auto);
+            assert_eq!(p.kind, SearchKind::Queue, "{input}");
+            assert_eq!(p.term, input, "{input}");
+        }
+        let explicit = parse_search("AC0001", SearchKind::Queue);
+        assert_eq!(explicit.kind, SearchKind::Queue);
+        assert_eq!(explicit.term, "AC0001");
+    }
+
+    #[test]
+    fn names_that_start_with_q_are_not_queue_terms() {
+        let p = parse_search("qasim", SearchKind::Auto);
+        assert_eq!(p.kind, SearchKind::Name);
+        assert_eq!(p.term, "qasim");
+        let bare = parse_search("QN", SearchKind::Auto);
+        assert_eq!(bare.kind, SearchKind::Name);
+    }
+
+    #[test]
+    fn queue_term_splits_qn_from_department_queue() {
+        assert_eq!(parse_queue_term("12"), QueueTerm::Qn("12".into()));
+        assert_eq!(parse_queue_term("012"), QueueTerm::Qn("12".into()));
+        assert_eq!(parse_queue_term("0"), QueueTerm::Qn("0".into()));
+        assert_eq!(
+            parse_queue_term("ac0001"),
+            QueueTerm::Department("AC0001".into())
+        );
     }
 
     #[test]

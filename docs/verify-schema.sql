@@ -25,7 +25,7 @@ WHERE TABLE_SCHEMA = DATABASE()
   AND TABLE_NAME IN (
     'patient', 'ovst', 'kskdepartment', 'doctor', 'opitemrece', 'drugitems',
     'drugusage', 'sp_use', 'opd_allergy', 'ovstdiag', 'lab_head', 'lab_order',
-    'lab_items', 'opdscreen', 'officer'
+    'lab_items', 'opdscreen', 'officer', 'ovst_queue_server'
   )
 ORDER BY TABLE_NAME;
 
@@ -55,6 +55,30 @@ SHOW COLUMNS FROM ovst LIKE 'oqueue';
 SHOW COLUMNS FROM ovst LIKE 'queue';
 SHOW COLUMNS FROM ovst LIKE 'rx_queue';
 SHOW COLUMNS FROM ovst LIKE 'main_dep_queue';
+SHOW COLUMNS FROM ovst_queue_server;
+
+-- Queue server coverage today (aggregate counts only, no patient identifiers)
+SELECT COUNT(*) AS queue_rows,
+       SUM(vn IS NULL OR vn = '') AS missing_vn,
+       SUM(hn IS NULL OR hn = '') AS missing_hn,
+       SUM(opdq IS NULL) AS missing_opdq,
+       SUM(depq IS NULL OR depq = '') AS missing_depq
+FROM ovst_queue_server
+WHERE date_visit = CURDATE();
+
+-- QN consistency between ovst_queue_server.opdq and ovst.oqueue
+SELECT COUNT(*) AS linked_rows,
+       SUM(TRIM(CAST(qs.opdq AS CHAR)) = TRIM(CAST(o.oqueue AS CHAR))) AS opdq_matches_oqueue
+FROM ovst_queue_server qs
+JOIN ovst o ON o.vn = qs.vn
+WHERE qs.date_visit = CURDATE();
+
+-- Department queue code shapes (no HN/VN)
+SELECT DISTINCT depq
+FROM ovst_queue_server
+WHERE date_visit = CURDATE()
+ORDER BY depq
+LIMIT 20;
 
 -- ===========================================================================
 -- 3. Queue format today

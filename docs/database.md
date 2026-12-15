@@ -21,6 +21,7 @@ found:
 |---|---|
 | 15 core tables | ✅ present |
 | `ovst.oqueue` | ✅ exists (int); **no `queue` column** |
+| Queue server | ✅ `ovst_queue_server` verified 2026-12-15: 137 rows that day, 134 linked to `ovst`; `opdq = ovst.oqueue` on 134/134; `depq` carries a letter prefix (`AC0001`, `ER0012`, `A0005`, `D0010`); 3 queue rows had no `ovst` row yet |
 | `opitemrece` drug filter | ✅ `sub_type='1'`; `item_type` only NULL/`''`/`'P'` |
 | `opd_allergy` | ✅ free text `agent` + `icode` (empty), `seriousness_id`, `no_alert`, `force_no_order` |
 | Diagnoses | ✅ 248,489 rows / 13,083 patients in 365 days |
@@ -110,12 +111,39 @@ Never select `officer_login_password` (plaintext) or `opduser`.
 **Verified on Sra Bos (2026-11-04):** `ovst` has **no `queue` column**. The
 OPD queue is `ovst.oqueue` (int; 143/143 rows populated today, range 1–188).
 There are also `rx_queue` (pharmacy queue, 39 rows) and `main_dep_queue`.
-Drug-Ya uses `oqueue` for the visit queue and queue search.
+Drug-Ya uses `oqueue` for the visit queue and as the QN fallback for queue
+search; the primary queue lookup is `ovst_queue_server` (section 2.3.1).
 
 For portability the connector tries `oqueue` first, then legacy `queue`, then
 loads visits without a queue. Queue search returns a Thai message if neither
-column exists. `rx_queue` is not used in v1 because it is a pharmacy-dispensing
-queue, not the OPD visit queue.
+queue source exists. `rx_queue` is not used in v1 because it is a
+pharmacy-dispensing queue, not the OPD visit queue.
+
+### 2.3.1 `ovst_queue_server` (QN and department queue)
+
+Verified on Sra Bos (2026-12-15) while adding queue search:
+
+| Column | Use |
+|---|---|
+| `date_visit` | visit date; always bound with today's date because queues reset daily |
+| `opdq` | numeric day queue = **QN** (int); equals `ovst.oqueue` on all 134 rows linked by `vn` |
+| `depq` | department queue with letter prefix, e.g. `AC0001`, `ER0012`, `A0005`, `D0010` |
+| `vn` | visit key (may be absent from `ovst` until registration completes) |
+| `hn` | patient key |
+
+Three of 137 queue rows on the verification date had no `ovst` row yet. The
+queue search therefore starts from `ovst_queue_server`, uses `LEFT JOIN ovst`
+and resolves the patient from `COALESCE(NULLIF(qs.hn, ''), o.hn)` so those
+check-in rows remain searchable.
+
+| Input | Lookup |
+|---|---|
+| digits, `Q12`, `QH12`, `QN12`, `คิว 12` | QN: `ovst_queue_server.opdq = <number>`; if the table/column is missing or returns no rows, fall back to `ovst.oqueue` (legacy `ovst.queue`) across numeric and `Q`/`QH`/`QN` storage styles |
+| letter-prefixed code such as `AC0001` | department queue: `UPPER(TRIM(ovst_queue_server.depq)) = UPPER(<code>)`; never cast `depq` to a number |
+
+`depq` and `opdq` are different queues: a patient may hold QN `12` and a
+department queue such as `AC0001` on the same day. Queue search is limited to
+today's visit date, matching the app's today-only review scope.
 
 ### 2.4 `kskdepartment`
 
@@ -322,10 +350,28 @@ LIMIT 20;
 ```
 
 - [x] Sra Bos: `oqueue` exists (int), no `queue`; 143/143 rows populated today.
-- [ ] Values match the format the pharmacy uses (`12`, `Q12`, `QH12`, etc.).
-- [ ] If neither exists, queue search is disabled with a clear Thai message.
-- [ ] Confirm whether the pharmacy window wants `oqueue` or `rx_queue`; v1
-  uses `oqueue` because that is the OPD visit queue.
+- [x] Sra Bos (2026-12-15): `ovst_queue_server` has 137 rows for the day, 134
+  join `ovst` by `vn`, and `opdq = ovst.oqueue` on all 134. Three queue rows
+  have no `ovst` row yet and need the `LEFT JOIN` path.
+- [x] Sra Bos (2026-12-15): `depq` is letter-prefixed (`AC0001`, `ER0012`,
+  `A0005`, `D0010`), so it is searched as text, not cast to a number.
+- [x] Values match the formats the app accepts (`12`, `Q12`, `QH12`, `QN12`,
+  `คิว 12`, and department codes such as `AC0001`).
+- [x] If neither `ovst_queue_server` nor `ovst.oqueue`/`ovst.queue` is usable,
+  QN search returns a clear Thai message; department queue search does too.
+- [x] Confirm whether the pharmacy window wants `oqueue` or `rx_queue`; v1
+  uses `ovst_queue_server.opdq` / `ovst.oqueue` because that is the OPD visit
+  queue.
+
+```sql
+SHOW COLUMNS FROM ovst_queue_server;
+SELECT COUNT(*) AS queue_rows,
+       SUM(o.vn IS NOT NULL) AS linked_to_ovst,
+       SUM(TRIM(CAST(qs.opdq AS CHAR)) = TRIM(CAST(o.oqueue AS CHAR))) AS opdq_matches_oqueue
+FROM ovst_queue_server qs
+LEFT JOIN ovst o ON o.vn = qs.vn
+WHERE qs.date_visit = CURDATE();
+```
 
 ### V2. Today's visits
 
@@ -550,7 +596,9 @@ identifiers, names, or real lab values.
 
 | Missing object | Behavior |
 |---|---|
-| `ovst.oqueue` missing | try legacy `ovst.queue`; then visits without queue; queue search message |
+| `ovst_queue_server` missing | QN search falls back to `ovst.oqueue` / `ovst.queue`; department queue search returns a Thai message |
+| `ovst_queue_server.depq` missing | department queue search returns a Thai message |
+| `ovst.oqueue` missing | try legacy `ovst.queue`; then visits without queue; QN search message |
 | `drugusage`, `sp_use`, `doctor` | orders load without sig/doctor; warning |
 | `drugitems.strength`, `units` | orders load minimal; dose review "cannot estimate" |
 | `opd_allergy` | allergy category skipped |
@@ -569,7 +617,8 @@ The rule engine never infers a value to fill a gap. It reports a gap.
 
 ## 6. Privacy notes
 
-- All queries are by HN or today's date; no bulk export.
+- All queries are by HN, today's date, or today's queue number/department
+  queue code; queue search never leaves the current visit date. No bulk export.
 - HN/CID/name are never logged. Error commands carry Thai messages only.
 - Drug names in logs are avoided where they could identify a patient; search
   logging records only kind and result count.

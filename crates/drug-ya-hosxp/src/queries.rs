@@ -155,8 +155,44 @@ LEFT JOIN doctor d ON d.code = v.doctor
 WHERE v.hn = ? AND v.vstdate = ?
 ORDER BY v.vsttime, v.vn";
 
-/// Today's queue search using Sra Bos's `ovst.oqueue`. The three queue values
-/// cover `12`, `Q12`, and `QH12` storage styles.
+/// Today's queue search by QN using `ovst_queue_server.opdq`.
+///
+/// Verified on Sra Bos (2026-12-15): `opdq` equals `ovst.oqueue` on all 134
+/// linked rows, and queue rows can exist before an `ovst` row is created.
+/// The `LEFT JOIN ovst` keeps those check-in rows searchable by resolving the
+/// patient from `qs.hn` (or `ovst.hn` when the queue row has no HN yet).
+/// Queue numbers reset daily, so `date_visit` is always bound.
+pub const TODAY_VISITS_BY_QUEUE_SERVER_QN: &str = "\
+SELECT DISTINCT p.hn, COALESCE(p.cid, '') AS cid,
+       TRIM(CONCAT(COALESCE(p.pname, ''), COALESCE(p.fname, ''), ' ', COALESCE(p.lname, ''))) AS full_name_th,
+       p.birthday, COALESCE(p.sex, '') AS sex
+FROM ovst_queue_server qs
+LEFT JOIN ovst o ON o.vn = qs.vn
+JOIN patient p ON p.hn = COALESCE(NULLIF(qs.hn, ''), o.hn)
+WHERE qs.date_visit = ?
+  AND TRIM(CAST(qs.opdq AS CHAR)) = ?
+ORDER BY p.fname, p.lname
+LIMIT ?";
+
+/// Today's department queue search using `ovst_queue_server.depq`.
+///
+/// `depq` carries a letter prefix (e.g. `AC0001`, `A0005`); it is compared as
+/// trimmed upper-case text, never as a plain number.
+pub const TODAY_VISITS_BY_QUEUE_SERVER_DEPQ: &str = "\
+SELECT DISTINCT p.hn, COALESCE(p.cid, '') AS cid,
+       TRIM(CONCAT(COALESCE(p.pname, ''), COALESCE(p.fname, ''), ' ', COALESCE(p.lname, ''))) AS full_name_th,
+       p.birthday, COALESCE(p.sex, '') AS sex
+FROM ovst_queue_server qs
+LEFT JOIN ovst o ON o.vn = qs.vn
+JOIN patient p ON p.hn = COALESCE(NULLIF(qs.hn, ''), o.hn)
+WHERE qs.date_visit = ?
+  AND UPPER(TRIM(qs.depq)) = ?
+ORDER BY p.fname, p.lname
+LIMIT ?";
+
+/// Today's queue search fallback using Sra Bos's `ovst.oqueue`. The five queue
+/// values cover the raw input, the canonical QN, and `Q`, `QH`, `QN` storage
+/// styles.
 pub const TODAY_VISITS_BY_QUEUE: &str = "\
 SELECT DISTINCT p.hn, COALESCE(p.cid, '') AS cid,
        TRIM(CONCAT(COALESCE(p.pname, ''), COALESCE(p.fname, ''), ' ', COALESCE(p.lname, ''))) AS full_name_th,
@@ -164,7 +200,7 @@ SELECT DISTINCT p.hn, COALESCE(p.cid, '') AS cid,
 FROM ovst v
 JOIN patient p ON p.hn = v.hn
 WHERE v.vstdate = ?
-  AND TRIM(CAST(v.oqueue AS CHAR)) IN (?, ?, ?)
+  AND TRIM(CAST(v.oqueue AS CHAR)) IN (?, ?, ?, ?, ?)
 ORDER BY p.fname, p.lname
 LIMIT ?";
 
@@ -176,7 +212,7 @@ SELECT DISTINCT p.hn, COALESCE(p.cid, '') AS cid,
 FROM ovst v
 JOIN patient p ON p.hn = v.hn
 WHERE v.vstdate = ?
-  AND TRIM(CAST(v.queue AS CHAR)) IN (?, ?, ?)
+  AND TRIM(CAST(v.queue AS CHAR)) IN (?, ?, ?, ?, ?)
 ORDER BY p.fname, p.lname
 LIMIT ?";
 
@@ -437,6 +473,8 @@ mod tests {
             TODAY_VISITS_BY_HN,
             TODAY_VISITS_BY_HN_LEGACY_QUEUE,
             TODAY_VISITS_BY_HN_NO_QUEUE,
+            TODAY_VISITS_BY_QUEUE_SERVER_QN,
+            TODAY_VISITS_BY_QUEUE_SERVER_DEPQ,
             TODAY_VISITS_BY_QUEUE,
             TODAY_VISITS_BY_QUEUE_LEGACY,
             TODAY_ORDERS_BY_HN,
@@ -498,8 +536,25 @@ mod tests {
     }
 
     #[test]
-    fn queue_search_has_five_placeholders() {
-        assert_eq!(TODAY_VISITS_BY_QUEUE.matches('?').count(), 5);
+    fn queue_search_uses_the_queue_server_with_visit_date() {
+        for sql in [
+            TODAY_VISITS_BY_QUEUE_SERVER_QN,
+            TODAY_VISITS_BY_QUEUE_SERVER_DEPQ,
+        ] {
+            assert_eq!(sql.matches('?').count(), 3);
+            assert!(sql.contains("FROM ovst_queue_server qs"));
+            assert!(sql.contains("LEFT JOIN ovst o ON o.vn = qs.vn"));
+            assert!(sql.contains("JOIN patient p"));
+            assert!(sql.contains("qs.date_visit = ?"));
+        }
+        assert!(TODAY_VISITS_BY_QUEUE_SERVER_QN.contains("qs.opdq"));
+        assert!(TODAY_VISITS_BY_QUEUE_SERVER_DEPQ.contains("UPPER(TRIM(qs.depq))"));
+    }
+
+    #[test]
+    fn fallback_queue_search_covers_qn_storage_styles() {
+        assert_eq!(TODAY_VISITS_BY_QUEUE.matches('?').count(), 7);
+        assert_eq!(TODAY_VISITS_BY_QUEUE_LEGACY.matches('?').count(), 7);
         assert!(TODAY_VISITS_BY_QUEUE.contains("v.oqueue"));
         assert!(TODAY_VISITS_BY_QUEUE_LEGACY.contains("v.queue"));
         assert!(TODAY_VISITS_BY_HN.contains("v.oqueue"));
